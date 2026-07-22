@@ -111,19 +111,16 @@ class MockBroker:
         return {"status": behaviour, "request_id": random.randint(10000, 99999)}
 
     # Order place karo aur selected broker result ke hisaab se response do.
-    def place_order(self, order, forced_behaviour=None, client_order_id=None):
+    def place_order(self, order, client_order_id=None):
         client_order_id = client_order_id or self.new_client_order_id()
         # REAL API: is client_order_id ko Idempotency-Key header mein bhejo; retry mein same ID use karo.
-        
-        # Galat test case aaye to clean error return karo.
-        if forced_behaviour is not None and forced_behaviour not in CASES:
-            return {"status": "failure", "message": "invalid forced behaviour"}
-        behaviour = forced_behaviour or random.choice(CASES)
+        behaviour = random.choice(CASES)  # Mock broker khud ek random API case choose karta hai.
 
         # SQLite transaction same ID ko ek hi request ke liye reserve karti hai.
         reserved, saved_order_id = self.reserve_client_id(client_order_id)
         if not reserved:
-            return self.duplicate(saved_order_id) if saved_order_id else {"message": "order is already processing", "retry": "no"}
+            result = self.duplicate(saved_order_id) if saved_order_id else {"message": "order is already processing", "retry": "no"}
+            return {"selected_case": behaviour, **result}
 
         # Abhi process mein hai; success ke baad pending list se hat jayega.
         self.pending[client_order_id] = order
@@ -135,12 +132,12 @@ class MockBroker:
             # Confirmation ke bina retry par naya key mat banao, warna double trade ho sakta hai.
             self.states[client_order_id] = "timeout_pending_confirmation"
             self.release_client_id(client_order_id)  # Mock API ne order nahi banaya, isliye safe retry allow karo.
-            return {"message": "order not placed yet: API timeout", "retry": "safe"}
+            return {"selected_case": behaviour, "message": "order not placed yet: API timeout", "retry": "safe"}
         except ConnectionError:
             # REAL API: retry se pehle order-status endpoint check karo, direct new order mat bhejo.
             self.states[client_order_id] = "placed_response_lost"
             self.release_client_id(client_order_id)
-            return {"message": "order not placed yet: broker response lost", "retry": "safe"}
+            return {"selected_case": behaviour, "message": "order not placed yet: broker response lost", "retry": "safe"}
 
         if api_response["status"] == "success":
             # REAL API: broker response ka order_id lo; locally hash se ID mat banao.
@@ -152,17 +149,17 @@ class MockBroker:
             self.complete_client_id(client_order_id, order_id)
             # REAL API: local JSON ki jagah database mein order aur broker ID save karo.
             self.save()
-            return {"message": "order placed successfully", "orderid": order_id, "order_state": "placed", "retry": "no"}
+            return {"selected_case": behaviour, "message": "order placed successfully", "orderid": order_id, "order_state": "placed", "retry": "no"}
         
         if api_response["status"] == "failure":
             # REAL API: HTTP status aur broker error code/message user ko safely return karo.
             self.pending.pop(client_order_id, None)
             self.release_client_id(client_order_id)
-            return {"message": "order placement failed safe retry again", "retry": "safe"}
+            return {"selected_case": behaviour, "message": "order placement failed safe retry again", "retry": "safe"}
         # Ambiguous data par pending order hatao aur safe retry bolo.
         self.pending.pop(client_order_id, None)
         self.release_client_id(client_order_id)
-        return {"message": "order not placed yet: ambigious API data", "retry": "safe"}
+        return {"selected_case": behaviour, "message": "order not placed yet: ambigious API data", "retry": "safe"}
     
 
     # Given ID ka saved order aur uski current state dikhao.
@@ -182,8 +179,7 @@ def main():
     broker = MockBroker()
     order = {"symbol": "AAPL", "quantity": 650, "price": 150}
     client_order_id = broker.new_client_order_id()  # Retry karte waqt isi ID ko pass karna hai.
-    chosen_case = random.choice(CASES)  # Har run mein ek test case choose hoga.
-    print({"selected_case": chosen_case, **broker.place_order(order, chosen_case, client_order_id)})
+    print(broker.place_order(order, client_order_id))
 
 
 # File directly run hone par hi main() chalao; import par nahi.
