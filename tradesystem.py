@@ -162,6 +162,11 @@ class MockBroker:
         return {"selected_case": behaviour, "message": "order not placed yet: ambigious API data", "retry": "safe"}
     
 
+    # Retry mein naya ID mat banao; pehle request wala client_order_id hi reuse karo.
+    def retry_order(self, order, client_order_id):
+        return self.place_order(order, client_order_id)
+
+
     # Given ID ka saved order aur uski current state dikhao.
     def get_order_status(self, order_id):
         # REAL API: yahan broker ka GET /orders/{order_id} endpoint call hoga.
@@ -178,8 +183,14 @@ mockbroker = MockBroker
 def main():
     broker = MockBroker()
     order = {"symbol": "AAPL", "quantity": 650, "price": 150}
-    client_order_id = broker.new_client_order_id()  # Retry karte waqt isi ID ko pass karna hai.
-    print(broker.place_order(order, client_order_id))
+    client_order_id = broker.new_client_order_id()  # Ek user action ke liye yeh ID kabhi change nahi hogi.
+    attempt = 1
+    while True:
+        result = broker.place_order(order, client_order_id) if attempt == 1 else broker.retry_order(order, client_order_id)
+        print({"attempt": attempt, "client_order_id": client_order_id, **result})
+        if "orderid" in result:  # Success ya existing successful order mil gaya.
+            break
+        attempt += 1  # Non-success ke baad same ID ke saath retry karo.
 
 
 # File directly run hone par hi main() chalao; import par nahi.
